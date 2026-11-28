@@ -1,0 +1,3 @@
+# Copy to .dev.vars for local development. Never commit .dev.vars.
+# Use at least four random words in production (SRS SEC-1).
+PASSPHRASE="correct horse battery staple"

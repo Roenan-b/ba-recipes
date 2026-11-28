@@ -1,0 +1,82 @@
+import { useSyncExternalStore } from "react";
+
+/**
+ * A tiny history-API router. Each entry step is its own URL, so the browser
+ * Back button moves between steps (UX-8).
+ */
+export type Route =
+  | { name: "home" }
+  | { name: "new" }
+  | { name: "edit"; id: string; step: 1 | 2 | 3 }
+  | { name: "view"; id: string }
+  | { name: "deleted" }
+  | { name: "backup" }
+  | { name: "print" }
+  | { name: "notFound" };
+
+const ID = "([0-9a-fA-F-]{36})";
+
+export function parseRoute(pathname: string): Route {
+  if (pathname === "/" || pathname === "") return { name: "home" };
+  if (pathname === "/new") return { name: "new" };
+  if (pathname === "/deleted") return { name: "deleted" };
+  if (pathname === "/backup") return { name: "backup" };
+  if (pathname === "/print") return { name: "print" };
+  const edit = pathname.match(new RegExp(`^/recipes/${ID}/edit/([123])$`));
+  if (edit) return { name: "edit", id: (edit[1] as string).toLowerCase(), step: Number(edit[2]) as 1 | 2 | 3 };
+  const view = pathname.match(new RegExp(`^/recipes/${ID}$`));
+  if (view) return { name: "view", id: (view[1] as string).toLowerCase() };
+  return { name: "notFound" };
+}
+
+export function pathFor(route: Route): string {
+  switch (route.name) {
+    case "home":
+      return "/";
+    case "new":
+      return "/new";
+    case "edit":
+      return `/recipes/${route.id}/edit/${route.step}`;
+    case "view":
+      return `/recipes/${route.id}`;
+    case "deleted":
+      return "/deleted";
+    case "backup":
+      return "/backup";
+    case "print":
+      return "/print";
+    case "notFound":
+      return "/";
+  }
+}
+
+const listeners = new Set<() => void>();
+
+function notify(): void {
+  listeners.forEach((l) => l());
+}
+
+if (typeof window !== "undefined") window.addEventListener("popstate", notify);
+
+export function navigate(route: Route, options: { replace?: boolean } = {}): void {
+  const path = pathFor(route);
+  if (options.replace) history.replaceState(null, "", path);
+  else history.pushState(null, "", path);
+  window.scrollTo(0, 0);
+  notify();
+}
+
+/** Changes the address bar without re-rendering the current screen. */
+export function replaceUrlSilently(route: Route): void {
+  history.replaceState(null, "", pathFor(route));
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+export function useRoute(): Route {
+  const path = useSyncExternalStore(subscribe, () => window.location.pathname);
+  return parseRoute(path);
+}

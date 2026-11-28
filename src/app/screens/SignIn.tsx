@@ -1,0 +1,75 @@
+import { type FormEvent, useState } from "react";
+import { APP_TITLE, DEDICATION } from "../../shared/config";
+import { ApiError, request } from "../api";
+import { useTitle } from "../hooks";
+
+/** Household passphrase sign-in (SEC-1). Errors are in plain words (UX-4). */
+export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
+  const [passphrase, setPassphrase] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useTitle(`Sign in · ${APP_TITLE}`);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!passphrase.trim()) {
+      setError("Type the family passphrase first.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await request("POST", "/api/session", { passphrase });
+      setPassphrase("");
+      onSignedIn();
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "wrong_passphrase") {
+        setError(
+          err.body.locked
+            ? "That passphrase isn't right. Too many tries, so please wait 15 minutes and try again."
+            : "That passphrase isn't right. Please check it and try again.",
+        );
+      } else if (err instanceof ApiError && err.code === "locked_out") {
+        setError("Too many tries. Please wait 15 minutes and try again.");
+      } else if (err instanceof ApiError && err.code === "not_configured") {
+        setError("The recipe book isn't set up yet. Ask Roe to finish setting it up.");
+      } else if (err instanceof ApiError && err.kind === "offline") {
+        setError("No internet connection. Connect and try again.");
+      } else {
+        setError("Something went wrong on our side. Please try again in a minute.");
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <main className="screen sign-in">
+      <h1 className="app-title">{APP_TITLE}</h1>
+      <p className="dedication">{DEDICATION}</p>
+      <form onSubmit={(e) => void submit(e)} noValidate>
+        <label className="field">
+          <span className="field__label">Family passphrase</span>
+          <input
+            type="password"
+            name="password"
+            autoComplete="current-password"
+            value={passphrase}
+            onChange={(e) => setPassphrase(e.target.value)}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? "sign-in-error" : undefined}
+          />
+        </label>
+        {error && (
+          <p id="sign-in-error" className="error" role="alert">
+            {error}
+          </p>
+        )}
+        <button type="submit" className="button button--primary button--wide" disabled={busy}>
+          {busy ? "Signing in..." : "Sign in"}
+        </button>
+      </form>
+      <p className="hint">You only need to do this once on each phone or computer.</p>
+    </main>
+  );
+}
