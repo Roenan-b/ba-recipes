@@ -10,6 +10,9 @@ export const LIMITS = {
   stepText: 2000,
   rowsPerList: 100,
   searchQuery: 120,
+  personName: 60,
+  /** People in one recipe book, owner included. Keeps a free-tier database small. */
+  people: 25,
   bodyBytes: 64 * 1024,
 } as const;
 

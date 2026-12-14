@@ -2,6 +2,10 @@
  * Recipe, ingredient and step handlers (SRS 5.4).
  *
  * Every value reaches SQL through prepared statements and .bind() (SEC-7).
+ * Every query is scoped to the signed-in person (ctx.userId): a recipe, or a
+ * row of a recipe, that belongs to someone else behaves as if it did not
+ * exist (404), so ids of other people's recipes are neither readable nor
+ * changeable.
  * The only interpolated SQL fragments are column and table names taken from
  * the fixed ROW_KINDS table below, never from the request.
  */
@@ -35,6 +39,8 @@ export interface Ctx {
   db: D1Database;
   now: number;
   clientId: string;
+  /** The signed-in person. */
+  userId: number;
 }
 
 const SUMMARY_COLUMNS = "id, name, note, status, last_step, created_at, updated_at";
@@ -55,10 +61,11 @@ export async function listRecipes(ctx: Ctx, rawQuery: string | null): Promise<Re
   const statement = query
     ? ctx.db
         .prepare(
-          `SELECT ${SUMMARY_COLUMNS} FROM recipes WHERE deleted_at IS NULL AND search_text LIKE ? ESCAPE '\\'`,
+          `SELECT ${SUMMARY_COLUMNS} FROM recipes
+           WHERE user_id = ? AND deleted_at IS NULL AND search_text LIKE ? ESCAPE '\\'`,
         )
-        .bind(`%${escapeLike(query)}%`)
-    : ctx.db.prepare(`SELECT ${SUMMARY_COLUMNS} FROM recipes WHERE deleted_at IS NULL`);
+        .bind(ctx.userId, `%${escapeLike(query)}%`)
+    : ctx.db.prepare(`SELECT ${SUMMARY_COLUMNS} FROM recipes WHERE user_id = ? AND deleted_at IS NULL`).bind(ctx.userId);
   const { results } = await statement.all<RecipeSummary>();
   const drafts = results
     .filter((r) => r.status === "draft")
@@ -72,17 +79,17 @@ export async function listRecipes(ctx: Ctx, rawQuery: string | null): Promise<Re
 export async function listDeleted(ctx: Ctx): Promise<{ deleted: DeletedRecipe[] }> {
   const { results } = await ctx.db
     .prepare(
-      "SELECT id, name, status, deleted_at FROM recipes WHERE deleted_at IS NOT NULL AND deleted_at > ? ORDER BY deleted_at DESC",
+      "SELECT id, name, status, deleted_at FROM recipes WHERE user_id = ? AND deleted_at IS NOT NULL AND deleted_at > ? ORDER BY deleted_at DESC",
     )
-    .bind(ctx.now - RETENTION_MS)
+    .bind(ctx.userId, ctx.now - RETENTION_MS)
     .all<DeletedRecipe>();
   return { deleted: results };
 }
 
 async function findSummary(ctx: Ctx, id: string): Promise<RecipeSummary | null> {
   return ctx.db
-    .prepare(`SELECT ${SUMMARY_COLUMNS} FROM recipes WHERE id = ? AND deleted_at IS NULL`)
-    .bind(id)
+    .prepare(`SELECT ${SUMMARY_COLUMNS} FROM recipes WHERE id = ? AND user_id = ? AND deleted_at IS NULL`)
+    .bind(id, ctx.userId)
     .first<RecipeSummary>();
 }
 
@@ -97,13 +104,14 @@ export async function createRecipe(
   }));
   const result = await ctx.db
     .prepare(
-      `INSERT INTO recipes (id, name, note, status, last_step, search_text, created_at, updated_at, updated_by)
-       VALUES (?, ?, ?, 'draft', 1, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+      `INSERT INTO recipes (id, user_id, name, note, status, last_step, search_text, created_at, updated_at, updated_by)
+       VALUES (?, ?, ?, ?, 'draft', 1, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
     )
-    .bind(id, name, note, buildSearchText(name, []), ctx.now, ctx.now, ctx.clientId)
+    .bind(id, ctx.userId, name, note, buildSearchText(name, []), ctx.now, ctx.now, ctx.clientId)
     .run();
   const recipe = await findSummary(ctx, id);
   // A retried create (same client-generated id) returns the existing draft.
+  // An id already used by someone else, or by a deleted recipe, is a conflict.
   if (!recipe) throw new HttpError(409, "conflict");
   return { status: result.meta.changes > 0 ? 201 : 200, recipe };
 }
@@ -111,12 +119,22 @@ export async function createRecipe(
 export async function getRecipe(ctx: Ctx, id: string): Promise<Recipe> {
   const [recipeRes, ingredientsRes, stepsRes] = await ctx.db.batch([
     ctx.db
-      .prepare(`SELECT ${SUMMARY_COLUMNS}, updated_by FROM recipes WHERE id = ? AND deleted_at IS NULL`)
-      .bind(id),
+      .prepare(`SELECT ${SUMMARY_COLUMNS}, updated_by FROM recipes WHERE id = ? AND user_id = ? AND deleted_at IS NULL`)
+      .bind(id, ctx.userId),
     ctx.db
-      .prepare("SELECT id, position, amount, name, note FROM ingredients WHERE recipe_id = ? ORDER BY position")
-      .bind(id),
-    ctx.db.prepare("SELECT id, position, text FROM steps WHERE recipe_id = ? ORDER BY position").bind(id),
+      .prepare(
+        `SELECT i.id AS id, i.position AS position, i.amount AS amount, i.name AS name, i.note AS note
+         FROM ingredients i JOIN recipes r ON r.id = i.recipe_id
+         WHERE i.recipe_id = ? AND r.user_id = ? ORDER BY i.position`,
+      )
+      .bind(id, ctx.userId),
+    ctx.db
+      .prepare(
+        `SELECT s.id AS id, s.position AS position, s.text AS text
+         FROM steps s JOIN recipes r ON r.id = s.recipe_id
+         WHERE s.recipe_id = ? AND r.user_id = ? ORDER BY s.position`,
+      )
+      .bind(id, ctx.userId),
   ]);
   const recipe = (recipeRes?.results[0] as (RecipeSummary & { updated_by: string }) | undefined) ?? null;
   if (!recipe) throw new HttpError(404, "not_found");
@@ -129,8 +147,8 @@ export async function getRecipe(ctx: Ctx, id: string): Promise<Recipe> {
 
 export async function getRecipeMeta(ctx: Ctx, id: string): Promise<RecipeMeta> {
   const meta = await ctx.db
-    .prepare("SELECT id, updated_at, updated_by FROM recipes WHERE id = ? AND deleted_at IS NULL")
-    .bind(id)
+    .prepare("SELECT id, updated_at, updated_by FROM recipes WHERE id = ? AND user_id = ? AND deleted_at IS NULL")
+    .bind(id, ctx.userId)
     .first<RecipeMeta>();
   if (!meta) throw new HttpError(404, "not_found");
   return meta;
@@ -195,7 +213,9 @@ export async function patchRecipe(
   }
 
   const statements = [
-    ctx.db.prepare(`UPDATE recipes SET ${sets.join(", ")} WHERE id = ? AND deleted_at IS NULL`).bind(...values, id),
+    ctx.db
+      .prepare(`UPDATE recipes SET ${sets.join(", ")} WHERE id = ? AND user_id = ? AND deleted_at IS NULL`)
+      .bind(...values, id, ctx.userId),
   ];
   if (changes.status === "finished") {
     // SRS 3.2: empty rows are dropped on Finish instead of blocking her.
@@ -216,8 +236,8 @@ export async function patchRecipe(
 
 export async function deleteRecipe(ctx: Ctx, id: string): Promise<void> {
   const result = await ctx.db
-    .prepare("UPDATE recipes SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL")
-    .bind(ctx.now, id)
+    .prepare("UPDATE recipes SET deleted_at = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL")
+    .bind(ctx.now, id, ctx.userId)
     .run();
   if (result.meta.changes === 0) throw new HttpError(404, "not_found");
 }
@@ -225,9 +245,9 @@ export async function deleteRecipe(ctx: Ctx, id: string): Promise<void> {
 export async function restoreRecipe(ctx: Ctx, id: string): Promise<{ recipe: RecipeSummary }> {
   const result = await ctx.db
     .prepare(
-      "UPDATE recipes SET deleted_at = NULL, updated_at = ?, updated_by = ? WHERE id = ? AND deleted_at IS NOT NULL AND deleted_at > ?",
+      "UPDATE recipes SET deleted_at = NULL, updated_at = ?, updated_by = ? WHERE id = ? AND user_id = ? AND deleted_at IS NOT NULL AND deleted_at > ?",
     )
-    .bind(ctx.now, ctx.clientId, id, ctx.now - RETENTION_MS)
+    .bind(ctx.now, ctx.clientId, id, ctx.userId, ctx.now - RETENTION_MS)
     .run();
   if (result.meta.changes === 0) throw new HttpError(404, "not_found");
   const recipe = await findSummary(ctx, id);
@@ -270,17 +290,17 @@ function readRowFields(kind: RowKind, body: Record<string, unknown>): Record<str
 function touchRecipe(ctx: Ctx, recipeId: string, searchText?: string): D1PreparedStatement {
   return searchText === undefined
     ? ctx.db
-        .prepare("UPDATE recipes SET updated_at = ?, updated_by = ? WHERE id = ?")
-        .bind(ctx.now, ctx.clientId, recipeId)
+        .prepare("UPDATE recipes SET updated_at = ?, updated_by = ? WHERE id = ? AND user_id = ?")
+        .bind(ctx.now, ctx.clientId, recipeId, ctx.userId)
     : ctx.db
-        .prepare("UPDATE recipes SET updated_at = ?, updated_by = ?, search_text = ? WHERE id = ?")
-        .bind(ctx.now, ctx.clientId, searchText, recipeId);
+        .prepare("UPDATE recipes SET updated_at = ?, updated_by = ?, search_text = ? WHERE id = ? AND user_id = ?")
+        .bind(ctx.now, ctx.clientId, searchText, recipeId, ctx.userId);
 }
 
 async function liveRecipe(ctx: Ctx, recipeId: string): Promise<{ name: string }> {
   const recipe = await ctx.db
-    .prepare("SELECT name FROM recipes WHERE id = ? AND deleted_at IS NULL")
-    .bind(recipeId)
+    .prepare("SELECT name FROM recipes WHERE id = ? AND user_id = ? AND deleted_at IS NULL")
+    .bind(recipeId, ctx.userId)
     .first<{ name: string }>();
   if (!recipe) throw new HttpError(404, "not_found");
   return recipe;
@@ -344,9 +364,9 @@ async function rowRecipeId(ctx: Ctx, kind: RowKind, rowId: string): Promise<{ re
   const found = await ctx.db
     .prepare(
       `SELECT t.recipe_id AS recipe_id, r.name AS recipe_name FROM ${kind.table} t
-       JOIN recipes r ON r.id = t.recipe_id WHERE t.id = ? AND r.deleted_at IS NULL`,
+       JOIN recipes r ON r.id = t.recipe_id WHERE t.id = ? AND r.user_id = ? AND r.deleted_at IS NULL`,
     )
-    .bind(rowId)
+    .bind(rowId, ctx.userId)
     .first<{ recipe_id: string; recipe_name: string }>();
   if (!found) throw new HttpError(404, "not_found");
   return found;
@@ -387,7 +407,9 @@ export async function patchRow(
     );
   }
   await ctx.db.batch([
-    ctx.db.prepare(`UPDATE ${kind.table} SET ${sets.join(", ")} WHERE id = ?`).bind(...values, rowId),
+    ctx.db
+      .prepare(`UPDATE ${kind.table} SET ${sets.join(", ")} WHERE id = ? AND recipe_id = ?`)
+      .bind(...values, rowId, recipeId),
     touchRecipe(ctx, recipeId, searchText),
   ]);
   return { updated_at: ctx.now };
@@ -405,7 +427,7 @@ export async function deleteRow(ctx: Ctx, kindName: "ingredient" | "step", rowId
     );
   }
   await ctx.db.batch([
-    ctx.db.prepare(`DELETE FROM ${kind.table} WHERE id = ?`).bind(rowId),
+    ctx.db.prepare(`DELETE FROM ${kind.table} WHERE id = ? AND recipe_id = ?`).bind(rowId, recipeId),
     touchRecipe(ctx, recipeId, searchText),
   ]);
 }
@@ -414,15 +436,21 @@ export async function deleteRow(ctx: Ctx, kindName: "ingredient" | "step", rowId
 
 export async function exportAll(ctx: Ctx): Promise<ExportFile> {
   const [recipesRes, ingredientsRes, stepsRes] = await ctx.db.batch([
-    ctx.db.prepare(`SELECT ${SUMMARY_COLUMNS} FROM recipes WHERE deleted_at IS NULL`),
-    ctx.db.prepare(
-      `SELECT i.recipe_id AS recipe_id, i.id AS id, i.position AS position, i.amount AS amount, i.name AS name, i.note AS note
-       FROM ingredients i JOIN recipes r ON r.id = i.recipe_id WHERE r.deleted_at IS NULL ORDER BY i.recipe_id, i.position`,
-    ),
-    ctx.db.prepare(
-      `SELECT s.recipe_id AS recipe_id, s.id AS id, s.position AS position, s.text AS text
-       FROM steps s JOIN recipes r ON r.id = s.recipe_id WHERE r.deleted_at IS NULL ORDER BY s.recipe_id, s.position`,
-    ),
+    ctx.db.prepare(`SELECT ${SUMMARY_COLUMNS} FROM recipes WHERE user_id = ? AND deleted_at IS NULL`).bind(ctx.userId),
+    ctx.db
+      .prepare(
+        `SELECT i.recipe_id AS recipe_id, i.id AS id, i.position AS position, i.amount AS amount, i.name AS name, i.note AS note
+         FROM ingredients i JOIN recipes r ON r.id = i.recipe_id
+         WHERE r.user_id = ? AND r.deleted_at IS NULL ORDER BY i.recipe_id, i.position`,
+      )
+      .bind(ctx.userId),
+    ctx.db
+      .prepare(
+        `SELECT s.recipe_id AS recipe_id, s.id AS id, s.position AS position, s.text AS text
+         FROM steps s JOIN recipes r ON r.id = s.recipe_id
+         WHERE r.user_id = ? AND r.deleted_at IS NULL ORDER BY s.recipe_id, s.position`,
+      )
+      .bind(ctx.userId),
   ]);
   const byRecipe = <T extends { recipe_id: string }>(rows: T[]) => {
     const map = new Map<string, Omit<T, "recipe_id">[]>();
@@ -450,7 +478,7 @@ export async function exportAll(ctx: Ctx): Promise<ExportFile> {
   };
 }
 
-/** Daily Cron Trigger: hard-delete expired soft deletes, sessions and sign-in attempts. */
+/** Daily Cron Trigger: hard-delete expired soft deletes, sessions, sign-in links and sign-in attempts. */
 export async function purge(db: D1Database, now: number): Promise<void> {
   const cutoff = now - RETENTION_MS;
   await db.batch([
@@ -462,6 +490,7 @@ export async function purge(db: D1Database, now: number): Promise<void> {
     ).bind(cutoff),
     db.prepare("DELETE FROM recipes WHERE deleted_at IS NOT NULL AND deleted_at <= ?").bind(cutoff),
     db.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now),
+    db.prepare("DELETE FROM sign_in_links WHERE expires_at <= ?").bind(now),
     db.prepare("DELETE FROM login_attempts WHERE attempted_at <= ?").bind(now - 24 * 60 * 60 * 1000),
   ]);
 }

@@ -679,3 +679,68 @@ input[aria-invalid="true"] {
   color: var(--accent-dark);
   font-weight: 600;
 }
+
+/* ----- people, sign-in links and the book ----- */
+
+.signed-in-as {
+  color: var(--ink-soft);
+  margin: 0.25rem 0 0;
+}
+
+.home .button--secondary.button--wide {
+  margin-top: 1.5rem;
+}
+
+.share-link {
+  margin: 1rem 0;
+  padding: 0.75rem 1rem;
+  background: var(--accent-soft);
+  border-radius: var(--radius);
+}
+
+.share-link .field {
+  margin-top: 0.25rem;
+}
+
+.share-link__actions,
+.person__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.people__list {
+  list-style: none;
+  padding: 0;
+  margin: 1.5rem 0 0;
+}
+
+.person {
+  padding: 1rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.person__name {
+  font-size: 1.2rem;
+  font-weight: 600;
+  margin: 0;
+}
+
+.person__you {
+  font-weight: 400;
+  color: var(--ink-soft);
+}
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: var(--tap);
+  margin: 0.5rem 0;
+}
+
+.choice input {
+  width: 24px;
+  height: 24px;
+  accent-color: var(--accent);
+}

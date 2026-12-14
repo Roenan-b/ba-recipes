@@ -4,7 +4,10 @@ import type { ExportFile, ExportedRecipe } from "./types";
 
 /**
  * Turns an export file (FR-10) back into SQL statements that recreate every
- * recipe, ingredient and step in an empty database (T-8, restore from export).
+ * recipe, ingredient and step for one person (T-8, restore from export). The
+ * recipe ids in the file must not already exist in the target database.
+ * Each export file holds one person's recipes, so the caller names the person
+ * (users.id) the recipes are restored to.
  *
  * The output is meant for `wrangler d1 execute --file`, which cannot take
  * bound parameters, so values are written as SQL literals: text is quoted
@@ -43,7 +46,7 @@ export function parseExportFile(raw: unknown): ExportFile {
   return raw as unknown as ExportFile;
 }
 
-function recipeStatements(r: ExportedRecipe, i: number): string[] {
+function recipeStatements(r: ExportedRecipe, i: number, userId: number): string[] {
   const where = `recipes[${i}]`;
   const recipeId = id(r.id, `${where}.id`);
   const status = r.status === "finished" ? "finished" : "draft";
@@ -54,8 +57,9 @@ function recipeStatements(r: ExportedRecipe, i: number): string[] {
   const name = text(r.name, `${where}.name`);
   const ingredientNames = r.ingredients.map((ing, j) => text(ing.name, `${where}.ingredients[${j}].name`));
   const out = [
-    `INSERT INTO recipes (id, name, note, status, last_step, search_text, created_at, updated_at, updated_by, deleted_at) VALUES (${[
+    `INSERT INTO recipes (id, user_id, name, note, status, last_step, search_text, created_at, updated_at, updated_by, deleted_at) VALUES (${[
       sqlText(recipeId),
+      sqlNumber(userId),
       sqlText(name),
       sqlText(text(r.note, `${where}.note`)),
       sqlText(status),
@@ -95,6 +99,7 @@ function recipeStatements(r: ExportedRecipe, i: number): string[] {
 }
 
 /** Returns one SQL statement per row, in an order that satisfies foreign keys. */
-export function exportToSql(file: ExportFile): string[] {
-  return file.recipes.flatMap((r, i) => recipeStatements(r, i));
+export function exportToSql(file: ExportFile, userId: number): string[] {
+  if (!Number.isSafeInteger(userId) || userId < 1) throw new Error("The person's id must be a positive whole number");
+  return file.recipes.flatMap((r, i) => recipeStatements(r, i, userId));
 }

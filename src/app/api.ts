@@ -1,6 +1,6 @@
 import type { ApiErrorCode } from "../shared/types";
 import { clientId } from "./clientId";
-import { idbGet, idbSet } from "./idb";
+import { idbClearPrefix, idbGet, idbSet } from "./idb";
 
 /** Why a request did not succeed, in the terms the UI cares about. */
 export type FailureKind = "offline" | "signed_out" | "quota" | "retry" | "rejected";
@@ -66,6 +66,27 @@ export async function request<T>(method: string, path: string, body?: unknown): 
 }
 
 /**
+ * Cached copies are kept per person, so a phone shared by two people never
+ * shows one person's recipes to the other.
+ */
+let cacheOwner = 0;
+
+export function setCacheOwner(userId: number): void {
+  cacheOwner = userId;
+  // Copies saved by the first version of the app, before there were accounts.
+  void idbClearPrefix("cache:/");
+}
+
+/** Deletes the copies kept on this device for one person (on sign-out). */
+export function clearCachedFor(userId: number): Promise<void> {
+  return idbClearPrefix(`cache:${userId}:`);
+}
+
+function cacheKey(path: string): string {
+  return `cache:${cacheOwner}:${path}`;
+}
+
+/**
  * GET with a last-known copy kept in IndexedDB, so recipes she has opened
  * before still show when the phone is offline. Returns `stale: true` when
  * the copy came from the cache.
@@ -73,11 +94,11 @@ export async function request<T>(method: string, path: string, body?: unknown): 
 export async function getCached<T>(path: string): Promise<{ data: T; stale: boolean }> {
   try {
     const data = await request<T>("GET", path);
-    void idbSet(`cache:${path}`, data);
+    void idbSet(cacheKey(path), data);
     return { data, stale: false };
   } catch (err) {
     if (err instanceof ApiError && (err.kind === "offline" || err.kind === "retry" || err.kind === "quota")) {
-      const cached = await idbGet<T>(`cache:${path}`);
+      const cached = await idbGet<T>(cacheKey(path));
       if (cached !== undefined) return { data: cached, stale: true };
     }
     throw err;
@@ -85,5 +106,5 @@ export async function getCached<T>(path: string): Promise<{ data: T; stale: bool
 }
 
 export function forgetCached(path: string): void {
-  void idbSet(`cache:${path}`, undefined);
+  void idbSet(cacheKey(path), undefined);
 }

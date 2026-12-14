@@ -310,7 +310,7 @@ describe("T-7 / FR-9: delete and restore", () => {
     await call(`/api/recipes/${recent.id}`, { method: "DELETE", cookie });
     await env.DB.prepare("UPDATE recipes SET deleted_at = ? WHERE id = ?").bind(Date.now() - 31 * 86_400_000, old.id).run();
     await env.DB.prepare("UPDATE recipes SET deleted_at = ? WHERE id = ?").bind(Date.now() - 29 * 86_400_000, recent.id).run();
-    await env.DB.prepare("INSERT INTO sessions VALUES ('expired', 0, 1, 0)").run();
+    await env.DB.prepare("INSERT INTO sessions VALUES ('expired', 1, 0, 1, 0)").run();
 
     const ctx = createExecutionContext();
     await worker.scheduled(createScheduledController({ cron: "17 10 * * *" }), env, ctx);
@@ -363,7 +363,7 @@ describe("FR-10 / T-8 / NFR-4: export", () => {
     await addStep(cookie, b.id, { text: "'; DROP TABLE steps;--", position: 0.5 });
 
     const before = (await callJson<ExportFile>("/api/export", { cookie })).body;
-    const statements = exportToSql(parseExportFile(JSON.parse(JSON.stringify(before))));
+    const statements = exportToSql(parseExportFile(JSON.parse(JSON.stringify(before))), 1);
 
     await env.DB.batch([
       env.DB.prepare("DELETE FROM ingredients"),

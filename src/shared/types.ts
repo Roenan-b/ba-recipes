@@ -75,4 +75,29 @@ export type ApiErrorCode =
   | "conflict"
   | "quota"
   | "unavailable"
-  | "not_configured";
+  | "not_configured"
+  | "link_expired";
+
+/** The signed-in person, as GET /api/session returns it. */
+export interface SessionUser {
+  id: number;
+  name: string;
+  is_owner: boolean;
+}
+
+/** A person in the recipe book, as the owner's People screen shows it. */
+export interface Person {
+  id: number;
+  name: string;
+  is_owner: boolean;
+  created_at: number;
+  /** Phones and computers currently signed in. */
+  devices: number;
+}
+
+export interface SignInLink {
+  person_id: number;
+  /** Secret for the link's #fragment. The app builds the full address. */
+  token: string;
+  expires_at: number;
+}

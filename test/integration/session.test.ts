@@ -6,7 +6,8 @@ import { buildRequest, call, callJson, cookieFrom, freshIp, PASSPHRASE, signIn }
 describe("POST /api/session (sign in)", () => {
   it("accepts the passphrase and sets a hardened session cookie (SEC-3)", async () => {
     const res = await call("/api/session", { method: "POST", body: { passphrase: PASSPHRASE }, ip: freshIp() });
-    expect(res.status).toBe(204);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ signed_in: true, user: { id: 1, name: "Roe", is_owner: true } });
     const header = res.headers.get("Set-Cookie") ?? "";
     expect(header).toMatch(/^__Host-session=[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{22};/);
     for (const attr of ["HttpOnly", "Secure", "SameSite=Lax", "Path=/", "Max-Age=31536000"]) {
@@ -27,7 +28,7 @@ describe("POST /api/session (sign in)", () => {
 
   it("tolerates spaces around the passphrase", async () => {
     const res = await call("/api/session", { method: "POST", body: { passphrase: `  ${PASSPHRASE} ` }, ip: freshIp() });
-    expect(res.status).toBe(204);
+    expect(res.status).toBe(200);
   });
 
   it("rejects a wrong passphrase with a plain error code", async () => {
@@ -67,7 +68,7 @@ describe("POST /api/session (sign in)", () => {
 
     // Another client is not affected.
     const other = await call("/api/session", { method: "POST", body: { passphrase: PASSPHRASE }, ip: freshIp() });
-    expect(other.status).toBe(204);
+    expect(other.status).toBe(200);
   });
 
   it("lets a client back in once the 15-minute lockout has passed", async () => {
@@ -78,7 +79,7 @@ describe("POST /api/session (sign in)", () => {
     // Age the recorded failures by 16 minutes.
     await env.DB.prepare("UPDATE login_attempts SET attempted_at = attempted_at - ?").bind(16 * 60 * 1000).run();
     const res = await call("/api/session", { method: "POST", body: { passphrase: PASSPHRASE }, ip });
-    expect(res.status).toBe(204);
+    expect(res.status).toBe(200);
   });
 
   it("stores client IPs only as keyed hashes", async () => {
@@ -107,7 +108,7 @@ describe("GET and DELETE /api/session", () => {
     const cookie = await signIn();
     const { status, body } = await callJson("/api/session", { cookie });
     expect(status).toBe(200);
-    expect(body).toEqual({ signed_in: true });
+    expect(body).toEqual({ signed_in: true, user: { id: 1, name: "Roe", is_owner: true } });
   });
 
   it("signs out this device only", async () => {

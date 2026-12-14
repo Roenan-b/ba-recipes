@@ -20,6 +20,8 @@
     "eslint.config.js",
     "scripts",
     "test/unit/shared",
+    "test/unit/book",
+    "src/app/book/bookPdf.ts",
     "src/shared"
   ]
 }

@@ -84,8 +84,8 @@ ${body}
 `;
 }
 
-export function downloadFile(filename: string, contents: string, type: string): void {
-  const url = URL.createObjectURL(new Blob([contents], { type }));
+export function downloadFile(filename: string, contents: string | Uint8Array, type: string): void {
+  const url = URL.createObjectURL(new Blob([contents as BlobPart], { type }));
   const a = document.createElement("a");
   a.href = url;
   a.download = filename;

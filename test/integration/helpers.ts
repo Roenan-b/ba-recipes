@@ -58,7 +58,7 @@ export function cookieFrom(res: Response): string {
 
 export async function signIn(ip = freshIp()): Promise<string> {
   const res = await call("/api/session", { method: "POST", body: { passphrase: PASSPHRASE }, ip });
-  if (res.status !== 204) throw new Error(`sign-in failed: ${res.status}`);
+  if (res.status !== 200) throw new Error(`sign-in failed: ${res.status}`);
   return cookieFrom(res);
 }
 
@@ -109,4 +109,33 @@ export function countingEnv(overrides: Partial<Env> = {}): { env: Env; count: ()
     },
   });
   return { env: { ...(env as unknown as Env), DB: db, ...overrides }, count: () => calls };
+}
+
+/** As the owner, adds a person and returns their id and a one-time link token. */
+export async function addPerson(ownerCookie: string, name: string): Promise<{ id: number; token: string }> {
+  const added = await callJson<{ person: { id: number } }>("/api/people", {
+    method: "POST",
+    cookie: ownerCookie,
+    body: { name },
+  });
+  if (added.status !== 201) throw new Error(`add person failed: ${added.status}`);
+  const link = await callJson<{ token: string }>("/api/sign-in-links", {
+    method: "POST",
+    cookie: ownerCookie,
+    body: { person_id: added.body.person.id },
+  });
+  if (link.status !== 201) throw new Error(`make link failed: ${link.status}`);
+  return { id: added.body.person.id, token: link.body.token };
+}
+
+export async function redeemLink(token: string, ip = freshIp()): Promise<Response> {
+  return call("/api/session/link", { method: "POST", body: { token }, ip });
+}
+
+/** Adds a person as the owner and signs in as them; returns their id and cookie. */
+export async function signInAsNewPerson(ownerCookie: string, name: string): Promise<{ id: number; cookie: string }> {
+  const { id, token } = await addPerson(ownerCookie, name);
+  const res = await redeemLink(token);
+  if (res.status !== 200) throw new Error(`link sign-in failed: ${res.status}`);
+  return { id, cookie: cookieFrom(res) };
 }

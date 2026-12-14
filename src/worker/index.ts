@@ -5,22 +5,25 @@
  */
 import { sanitizeClientId } from "../shared/validation";
 import {
-  SESSION_TTL_MS,
+  type SessionUser,
   clearedSessionCookie,
   clientIp,
+  failedAttempt,
   hashIp,
-  issueToken,
+  linkTokenHash,
   lockedUntil,
   passphraseMatches,
   readCookie,
   requirePassphrase,
   requireSession,
   SESSION_COOKIE,
-  sessionCookie,
+  startSession,
+  throwIfLockedOut,
   verifyCookieValue,
 } from "./auth";
 import type { Env } from "./env";
 import { API_SECURITY_HEADERS, HttpError, errorResponse, json, noContent, readJsonObject } from "./http";
+import { addPerson, consumeLink, createLink, listPeople, renamePerson, signOutEverywhere } from "./people";
 import {
   type Ctx,
   createRecipe,
@@ -44,6 +47,8 @@ interface RouteInput {
   url: URL;
   params: string[];
   ctx: Ctx;
+  /** The signed-in person. Only set on routes with auth: true. */
+  user: SessionUser;
 }
 
 interface Route {
@@ -56,6 +61,7 @@ interface Route {
 }
 
 const ID = "([0-9a-fA-F-]{36})";
+const PERSON_ID = "([1-9][0-9]{0,8})";
 
 const routes: Route[] = [
   { method: "POST", pattern: /^\/api\/session$/, name: "/api/session", auth: false, handler: signIn },
@@ -65,7 +71,49 @@ const routes: Route[] = [
     pattern: /^\/api\/session$/,
     name: "/api/session",
     auth: true,
-    handler: async () => json({ signed_in: true }),
+    handler: async ({ user }) => json({ signed_in: true, user }),
+  },
+  { method: "POST", pattern: /^\/api\/session\/link$/, name: "/api/session/link", auth: false, handler: signInWithLink },
+  {
+    method: "POST",
+    pattern: /^\/api\/sign-in-links$/,
+    name: "/api/sign-in-links",
+    auth: true,
+    handler: async ({ request, env, ctx, user }) =>
+      json(await createLink(env.DB, user, ctx.now, await readJsonObject(request)), 201),
+  },
+  {
+    method: "GET",
+    pattern: /^\/api\/people$/,
+    name: "/api/people",
+    auth: true,
+    handler: async ({ env, ctx, user }) => json(await listPeople(env.DB, user, ctx.now)),
+  },
+  {
+    method: "POST",
+    pattern: /^\/api\/people$/,
+    name: "/api/people",
+    auth: true,
+    handler: async ({ request, env, ctx, user }) =>
+      json(await addPerson(env.DB, user, ctx.now, await readJsonObject(request)), 201),
+  },
+  {
+    method: "PATCH",
+    pattern: new RegExp(`^/api/people/${PERSON_ID}$`),
+    name: "/api/people/:id",
+    auth: true,
+    handler: async ({ request, env, params, user }) =>
+      json(await renamePerson(env.DB, user, Number(params[0]), await readJsonObject(request))),
+  },
+  {
+    method: "DELETE",
+    pattern: new RegExp(`^/api/people/${PERSON_ID}/sessions$`),
+    name: "/api/people/:id/sessions",
+    auth: true,
+    handler: async ({ env, params, user }) => {
+      await signOutEverywhere(env.DB, user, Number(params[0]));
+      return noContent();
+    },
   },
   {
     method: "GET",
@@ -173,27 +221,41 @@ async function signIn({ request, env, ctx }: RouteInput): Promise<Response> {
     throw new HttpError(400, "bad_request");
   }
   const ipHash = await hashIp(secret, clientIp(request));
-  const until = await lockedUntil(env, ipHash, ctx.now);
-  if (until !== null) {
-    const retryAfter = Math.ceil((until - ctx.now) / 1000);
-    throw new HttpError(429, "locked_out", { "Retry-After": String(retryAfter) }, { retry_after: retryAfter });
-  }
+  await throwIfLockedOut(env, ipHash, ctx.now);
   // Leading and trailing spaces are a common slip on phone keyboards.
   if (!(await passphraseMatches(submitted.trim(), secret.trim()))) {
-    await env.DB.prepare("INSERT INTO login_attempts (ip_hash, attempted_at) VALUES (?, ?)")
-      .bind(ipHash, ctx.now)
-      .run();
+    await failedAttempt(env, ipHash, ctx.now);
     const nowLocked = await lockedUntil(env, ipHash, ctx.now);
     return json({ error: "wrong_passphrase", locked: nowLocked !== null }, 401);
   }
-  const { cookieValue, tokenHash } = await issueToken(secret);
-  await env.DB.batch([
-    env.DB.prepare(
-      "INSERT INTO sessions (token_hash, created_at, expires_at, last_seen_at) VALUES (?, ?, ?, ?)",
-    ).bind(tokenHash, ctx.now, ctx.now + SESSION_TTL_MS, ctx.now),
-    env.DB.prepare("DELETE FROM login_attempts WHERE ip_hash = ?").bind(ipHash),
-  ]);
-  return noContent({ "Set-Cookie": sessionCookie(cookieValue, SESSION_TTL_MS / 1000) });
+  // The passphrase belongs to the owner; everyone else signs in with a link.
+  const owner = await env.DB.prepare("SELECT id, name FROM users WHERE is_owner = 1").first<{ id: number; name: string }>();
+  if (!owner) throw new HttpError(503, "not_configured");
+  const session = await startSession(env, secret, owner.id, ctx.now);
+  await env.DB.batch([session.statement, env.DB.prepare("DELETE FROM login_attempts WHERE ip_hash = ?").bind(ipHash)]);
+  const user: SessionUser = { id: owner.id, name: owner.name, is_owner: true };
+  return json({ signed_in: true, user }, 200, { "Set-Cookie": session.cookie });
+}
+
+/**
+ * Signs in with a one-time link. The token arrives in a JSON body (the app
+ * reads it from the link's #fragment), so it never appears in a URL that a
+ * server, proxy or Referer header could record.
+ */
+async function signInWithLink({ request, env, ctx }: RouteInput): Promise<Response> {
+  const secret = requirePassphrase(env);
+  const body = await readJsonObject(request);
+  const ipHash = await hashIp(secret, clientIp(request));
+  await throwIfLockedOut(env, ipHash, ctx.now);
+  const tokenHash = await linkTokenHash(body.token);
+  const person = tokenHash ? await consumeLink(env.DB, tokenHash, ctx.now) : null;
+  if (!person) {
+    await failedAttempt(env, ipHash, ctx.now);
+    throw new HttpError(410, "link_expired");
+  }
+  const session = await startSession(env, secret, person.id, ctx.now);
+  await session.statement.run();
+  return json({ signed_in: true, user: person }, 200, { "Set-Cookie": session.cookie });
 }
 
 async function signOut({ request, env }: RouteInput): Promise<Response> {
@@ -232,13 +294,22 @@ export async function handleApi(request: Request, env: Env): Promise<{ response:
       throw new HttpError(403, "forbidden");
     }
     const now = Date.now();
+    // Unauthenticated routes get a placeholder person with no recipes (id 0
+    // is never a users.id); none of them reads recipes.
+    let user: SessionUser = { id: 0, name: "", is_owner: false };
     if (route.auth) {
       const session = await requireSession(request, env, now);
       refreshedCookie = session.refreshedCookie;
+      user = session.user;
     }
     const params = (url.pathname.match(route.pattern) ?? []).slice(1).map((p) => p.toLowerCase());
-    const ctx: Ctx = { db: env.DB, now, clientId: sanitizeClientId(request.headers.get("X-Client-Id")) };
-    response = await route.handler({ request, env, url, params, ctx });
+    const ctx: Ctx = {
+      db: env.DB,
+      now,
+      clientId: sanitizeClientId(request.headers.get("X-Client-Id")),
+      userId: user.id,
+    };
+    response = await route.handler({ request, env, url, params, ctx, user });
   } catch (err) {
     if (err instanceof HttpError) {
       response = errorResponse(err);

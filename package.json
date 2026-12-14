@@ -21,6 +21,8 @@
     "deploy": "npm run check && wrangler d1 migrations apply ba-recipes --remote && wrangler deploy"
   },
   "dependencies": {
+    "@pdf-lib/fontkit": "1.1.1",
+    "pdf-lib": "1.17.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

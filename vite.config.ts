@@ -11,6 +11,9 @@ export default defineConfig({
     emptyOutDir: true,
     sourcemap: false,
     target: "es2022",
+    // The PDF book code (pdf-lib and its font reader, about 1.1 MB) loads
+    // only on the "Make a printed book" screen, so its size is expected.
+    chunkSizeWarningLimit: 1200,
   },
   server: {
     port: 5173,

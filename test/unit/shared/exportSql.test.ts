@@ -27,8 +27,9 @@ describe("export to SQL (T-8 restore path)", () => {
   });
 
   it("writes one statement per recipe, ingredient and step with text intact", () => {
-    const sql = exportToSql(file);
+    const sql = exportToSql(file, 2);
     expect(sql).toHaveLength(3);
+    expect(sql[0]).toMatch(/^INSERT INTO recipes \(id, user_id, .*\) VALUES \('[0-9a-f-]{36}', 2, /);
     expect(sql[0]).toContain("'Ba''s thịt kho'");
     expect(sql[0]).toContain("'Don''t rush it; let it simmer'");
     expect(sql[0]).toContain("nuoc mam");
@@ -40,6 +41,12 @@ describe("export to SQL (T-8 restore path)", () => {
     expect(() => parseExportFile({ format: "other", version: 1, recipes: [] })).toThrow();
     const bad = structuredClone(file);
     (bad.recipes[0] as { id: string }).id = "1'); DROP TABLE recipes; --";
-    expect(() => exportToSql(bad)).toThrow();
+    expect(() => exportToSql(bad, 1)).toThrow();
+  });
+
+  it("refuses a person id that is not a positive whole number", () => {
+    expect(() => exportToSql(file, 0)).toThrow();
+    expect(() => exportToSql(file, 1.5)).toThrow();
+    expect(() => exportToSql(file, Number.NaN)).toThrow();
   });
 });

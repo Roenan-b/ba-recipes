@@ -1,10 +1,16 @@
 import { type FormEvent, useState } from "react";
 import { APP_TITLE, DEDICATION } from "../../shared/config";
+import type { SessionUser } from "../../shared/types";
 import { ApiError, request } from "../api";
 import { useTitle } from "../hooks";
+import { saveQueue } from "../saveQueue";
 
-/** Household passphrase sign-in (SEC-1). Errors are in plain words (UX-4). */
-export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
+/**
+ * Sign-in screen. Family members sign in with the link Roe sends them; only
+ * the owner of the book signs in here with the passphrase (SEC-1). Errors
+ * are in plain words (UX-4).
+ */
+export function SignIn({ onSignedIn }: { onSignedIn: (user: SessionUser) => void }) {
   const [passphrase, setPassphrase] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -13,15 +19,16 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!passphrase.trim()) {
-      setError("Type the family passphrase first.");
+      setError("Type the passphrase first.");
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      await request("POST", "/api/session", { passphrase });
+      await saveQueue.detach();
+      const { user } = await request<{ user: SessionUser }>("POST", "/api/session", { passphrase });
       setPassphrase("");
-      onSignedIn();
+      onSignedIn(user);
     } catch (err) {
       if (err instanceof ApiError && err.code === "wrong_passphrase") {
         setError(
@@ -47,9 +54,10 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
     <main className="screen sign-in">
       <h1 className="app-title">{APP_TITLE}</h1>
       <p className="dedication">{DEDICATION}</p>
+      <p>To start your own recipes, open the sign-in link Roe sent you. Ask Roe for one if you don't have it.</p>
       <form onSubmit={(e) => void submit(e)} noValidate>
         <label className="field">
-          <span className="field__label">Family passphrase</span>
+          <span className="field__label">Owner passphrase</span>
           <input
             type="password"
             name="password"
@@ -69,7 +77,7 @@ export function SignIn({ onSignedIn }: { onSignedIn: () => void }) {
           {busy ? "Signing in..." : "Sign in"}
         </button>
       </form>
-      <p className="hint">You only need to do this once on each phone or computer.</p>
+      <p className="hint">The passphrase is only for the owner of the book. You only need to sign in once on each phone or computer.</p>
     </main>
   );
 }

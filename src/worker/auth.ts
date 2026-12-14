@@ -1,5 +1,5 @@
 /**
- * Household passphrase sign-in and long-lived sessions (SRS 6.1).
+ * Owner passphrase sign-in, per-person sessions and one-time sign-in links.
  *
  * - SEC-1: the submitted passphrase and the secret are each HMAC'd under a
  *   fresh random key and the two MACs are compared in constant time, so the
@@ -10,7 +10,10 @@
  *   any D1 query (SEC-6, T-10). Rotating the passphrase signs out every
  *   device, which is the intended effect of a rotation.
  * - SEC-4: 5 failed sign-ins within 15 minutes from one client IP hash lock
- *   that client out for 15 minutes from the 5th failure.
+ *   that client out for 15 minutes from the 5th failure. Failed sign-in links
+ *   count toward the same limit.
+ * - Every session belongs to one person (users.id). Route handlers receive
+ *   that person and scope every query to them.
  */
 import { HttpError } from "./http";
 import type { Env } from "./env";
@@ -105,8 +108,15 @@ export function clearedSessionCookie(): string {
   return sessionCookie("", 0);
 }
 
+export interface SessionUser {
+  id: number;
+  name: string;
+  is_owner: boolean;
+}
+
 export interface SessionState {
   tokenHash: string;
+  user: SessionUser;
   /** Set when the session's expiry was extended and the cookie should be re-sent. */
   refreshedCookie?: string;
 }
@@ -123,18 +133,22 @@ export async function requireSession(request: Request, env: Env, now: number): P
   const tokenHash = await verifyCookieValue(secret, value);
   if (!tokenHash) throw new HttpError(401, "not_signed_in");
 
-  const row = await env.DB.prepare("SELECT expires_at, last_seen_at FROM sessions WHERE token_hash = ?")
+  const row = await env.DB.prepare(
+    `SELECT s.expires_at AS expires_at, s.last_seen_at AS last_seen_at, u.id AS id, u.name AS name, u.is_owner AS is_owner
+     FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`,
+  )
     .bind(tokenHash)
-    .first<{ expires_at: number; last_seen_at: number }>();
+    .first<{ expires_at: number; last_seen_at: number; id: number; name: string; is_owner: number }>();
   if (!row || row.expires_at <= now) throw new HttpError(401, "not_signed_in");
+  const user: SessionUser = { id: row.id, name: row.name, is_owner: row.is_owner === 1 };
 
   if (now - row.last_seen_at >= SESSION_REFRESH_MS) {
     await env.DB.prepare("UPDATE sessions SET expires_at = ?, last_seen_at = ? WHERE token_hash = ?")
       .bind(now + SESSION_TTL_MS, now, tokenHash)
       .run();
-    return { tokenHash, refreshedCookie: sessionCookie(value, SESSION_TTL_MS / 1000) };
+    return { tokenHash, user, refreshedCookie: sessionCookie(value, SESSION_TTL_MS / 1000) };
   }
-  return { tokenHash };
+  return { tokenHash, user };
 }
 
 export function clientIp(request: Request): string {
@@ -154,4 +168,58 @@ export async function lockedUntil(env: Env, ipHash: string, now: number): Promis
   if (newest - oldest > LOGIN_WINDOW_MS) return null;
   const until = newest + LOCKOUT_MS;
   return until > now ? until : null;
+}
+
+/** Starts a session for a person and returns the Set-Cookie header value. */
+export async function startSession(env: Env, secret: string, userId: number, now: number): Promise<{
+  cookie: string;
+  statement: D1PreparedStatement;
+}> {
+  const { cookieValue, tokenHash } = await issueToken(secret);
+  return {
+    cookie: sessionCookie(cookieValue, SESSION_TTL_MS / 1000),
+    statement: env.DB.prepare(
+      "INSERT INTO sessions (token_hash, user_id, created_at, expires_at, last_seen_at) VALUES (?, ?, ?, ?, ?)",
+    ).bind(tokenHash, userId, now, now + SESSION_TTL_MS, now),
+  };
+}
+
+/* ---------- one-time sign-in links ---------- */
+
+/** A link works once, for this long after it is made. */
+export const LINK_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+/** Only the newest few unused links per person stay valid. */
+export const LINKS_KEPT_PER_PERSON = 3;
+const LINK_BYTES = 32;
+
+export interface IssuedLink {
+  /** 256-bit secret, base64url. Goes in the link's #fragment, never in a URL path or query. */
+  token: string;
+  tokenHash: string;
+}
+
+export async function issueLinkToken(): Promise<IssuedLink> {
+  const token = randomBytes(LINK_BYTES);
+  return { token: base64url(token), tokenHash: hex(await sha256(token)) };
+}
+
+/** Returns the hash to look up, or null when the token cannot be one we issued. */
+export async function linkTokenHash(value: unknown): Promise<string | null> {
+  if (typeof value !== "string" || value.length > 64) return null;
+  const token = fromBase64url(value);
+  if (!token || token.length !== LINK_BYTES) return null;
+  return hex(await sha256(token));
+}
+
+/** Records a failed sign-in (wrong passphrase or bad link) for the rate limit. */
+export function failedAttempt(env: Env, ipHash: string, now: number): Promise<D1Result> {
+  return env.DB.prepare("INSERT INTO login_attempts (ip_hash, attempted_at) VALUES (?, ?)").bind(ipHash, now).run();
+}
+
+export async function throwIfLockedOut(env: Env, ipHash: string, now: number): Promise<void> {
+  const until = await lockedUntil(env, ipHash, now);
+  if (until !== null) {
+    const retryAfter = Math.ceil((until - now) / 1000);
+    throw new HttpError(429, "locked_out", { "Retry-After": String(retryAfter) }, { retry_after: retryAfter });
+  }
 }

@@ -57,3 +57,21 @@ export async function idbSet(key: string, value: unknown): Promise<void> {
     }
   });
 }
+
+/** Removes every key that starts with `prefix` (one person's cached copies). */
+export async function idbClearPrefix(prefix: string): Promise<void> {
+  for (const key of [...memory.keys()]) if (key.startsWith(prefix)) memory.delete(key);
+  const db = await open();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(STORE, "readwrite");
+      tx.objectStore(STORE).delete(IDBKeyRange.bound(prefix, `${prefix}￿`));
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}

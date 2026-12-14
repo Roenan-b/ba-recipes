@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { APP_TITLE, DEDICATION, WELCOME_LINE } from "../../shared/config";
 import { fold } from "../../shared/fold";
-import type { RecipeList, RecipeSummary } from "../../shared/types";
+import type { RecipeList, RecipeSummary, SessionUser } from "../../shared/types";
 import { LIMITS } from "../../shared/validation";
 import { ApiError, getCached, request } from "../api";
 import { useDebounced, useTitle } from "../hooks";
@@ -22,7 +22,7 @@ function localDrafts(known: Set<string>): RecipeSummary[] {
 }
 
 /** Home screen: drafts to resume (FR-6), the alphabetical list and search (FR-7). */
-export function Home({ onSignOut }: { onSignOut: () => void }) {
+export function Home({ user, onSignOut }: { user: SessionUser; onSignOut: () => void }) {
   const [list, setList] = useState<RecipeList | null>(null);
   const [stale, setStale] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -85,6 +85,7 @@ export function Home({ onSignOut }: { onSignOut: () => void }) {
       <header className="home__header">
         <h1 className="app-title">{APP_TITLE}</h1>
         <p className="dedication">{DEDICATION}</p>
+        <p className="signed-in-as">Signed in as {user.name}</p>
       </header>
 
       {empty && <p className="welcome">{WELCOME_LINE}</p>}
@@ -147,7 +148,21 @@ export function Home({ onSignOut }: { onSignOut: () => void }) {
         </section>
       )}
 
+      {!empty && list && (
+        <Link to={{ name: "book" }} className="button button--secondary button--wide">
+          Make a printed book (PDF)
+        </Link>
+      )}
+
       <footer className="home__footer">
+        {user.is_owner && (
+          <Link to={{ name: "people" }} className="footer-link">
+            People and sign-in links
+          </Link>
+        )}
+        <Link to={{ name: "device" }} className="footer-link">
+          Use on another phone or computer
+        </Link>
         <Link to={{ name: "deleted" }} className="footer-link">
           Recently deleted
         </Link>
