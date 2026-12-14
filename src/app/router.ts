@@ -20,6 +20,23 @@ export type Route =
 
 const ID = "([0-9a-fA-F-]{36})";
 
+/**
+ * Where the app lives on its site: "" for the real app, which is served from
+ * the top of its own address, and "/ba-recipes" for the GitHub Pages demo.
+ */
+const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
+
+/** An address inside the app, such as "/welcome", as the browser needs it. */
+export function appPath(path: string): string {
+  return `${BASE}${path}`;
+}
+
+function stripBase(pathname: string): string {
+  if (!BASE) return pathname;
+  if (pathname === BASE) return "/";
+  return pathname.startsWith(`${BASE}/`) ? pathname.slice(BASE.length) : pathname;
+}
+
 export function parseRoute(pathname: string): Route {
   if (pathname === "/" || pathname === "") return { name: "home" };
   if (pathname === "/new") return { name: "new" };
@@ -74,8 +91,13 @@ function notify(): void {
 
 if (typeof window !== "undefined") window.addEventListener("popstate", notify);
 
+/** The address to put in a link or the address bar for a screen. */
+export function hrefFor(route: Route): string {
+  return appPath(pathFor(route));
+}
+
 export function navigate(route: Route, options: { replace?: boolean } = {}): void {
-  const path = pathFor(route);
+  const path = hrefFor(route);
   if (options.replace) history.replaceState(null, "", path);
   else history.pushState(null, "", path);
   window.scrollTo(0, 0);
@@ -84,7 +106,7 @@ export function navigate(route: Route, options: { replace?: boolean } = {}): voi
 
 /** Changes the address bar without re-rendering the current screen. */
 export function replaceUrlSilently(route: Route): void {
-  history.replaceState(null, "", pathFor(route));
+  history.replaceState(null, "", hrefFor(route));
 }
 
 function subscribe(listener: () => void): () => void {
@@ -94,5 +116,5 @@ function subscribe(listener: () => void): () => void {
 
 export function useRoute(): Route {
   const path = useSyncExternalStore(subscribe, () => window.location.pathname);
-  return parseRoute(path);
+  return parseRoute(stripBase(path));
 }

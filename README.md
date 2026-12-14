@@ -71,10 +71,26 @@ npm run lint               # ESLint
 npm run test:unit          # pure logic: validation, accent folding, positions, save queue, cookies, the PDF book
 npm run test:integration   # every API route against a local D1, including who can see whose recipes
 npm run build              # production build into dist/
+npm run build:demo         # the GitHub Pages demo into dist-demo/ (see below)
 npm run check              # all of the above
 ```
 
 See [TESTING.md](TESTING.md) for how each acceptance test in the requirements is covered and which ones still need a phone.
+
+## Try it on a phone: the GitHub Pages demo
+
+The demo is a copy of the app that needs no Cloudflare account. It runs the real Worker code inside the page, on a SQLite database kept in the phone's browser (sql.js), so sign-in, the three-step entry, autosave, People, sign-in links and the PDF book all behave as in the real app. It is for trying things out, not for keeping recipes:
+
+- Recipes stay in that one browser. Nothing is sent anywhere, and clearing the browser's data deletes them.
+- The owner passphrase is shown on screen (`try the demo now`), because the demo is public.
+- A dark bar at the top says it is a demo. **Open as Madison** makes a one-time link for Madison and opens it, as if she had tapped the link you sent her. **Start over** deletes everything and brings back the two sample recipes.
+- There is no offline mode or service worker in the demo.
+
+`npm run build:demo` builds it into `dist-demo/` for the address `https://roenan-b.github.io/ba-recipes/`. The workflow in `.github/workflows/pages.yml` runs the unit tests, builds it and publishes it on every push to `main`.
+
+To turn it on, once: open the repository on GitHub, go to **Settings > Pages**, and under **Build and deployment** set **Source** to **GitHub Actions**. Then open **Actions > Demo on GitHub Pages > Run workflow**. GitHub only offers Pages for a private repository on a paid plan (GitHub Pro or above); on the free plan the repository has to be public first. Either way, the published demo site itself is public. It holds no real recipes and no secrets.
+
+The real build (`npm run build`) does not include any of the demo code.
 
 ## Deploy
 

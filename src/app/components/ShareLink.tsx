@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { APP_TITLE } from "../../shared/config";
 import type { SignInLink } from "../../shared/types";
+import { appPath } from "../router";
 
 export function linkAddress(link: SignInLink): string {
-  return `${window.location.origin}/welcome#${link.token}`;
+  return `${window.location.origin}${appPath("/welcome")}#${link.token}`;
 }
 
 function expiryText(expiresAt: number): string {

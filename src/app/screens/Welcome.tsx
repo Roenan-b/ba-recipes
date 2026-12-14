@@ -3,7 +3,7 @@ import { APP_TITLE, DEDICATION } from "../../shared/config";
 import type { SessionUser } from "../../shared/types";
 import { ApiError, request } from "../api";
 import { useTitle } from "../hooks";
-import { navigate } from "../router";
+import { appPath, navigate } from "../router";
 import { saveQueue } from "../saveQueue";
 
 /**
@@ -27,7 +27,7 @@ function redeem(token: string): Promise<SessionUser> {
 /** Reads the secret from the address and clears it, so it is not left in the history. */
 function takeToken(): string {
   const token = window.location.hash.replace(/^#/, "");
-  if (token) history.replaceState(null, "", "/welcome");
+  if (token) history.replaceState(null, "", appPath("/welcome"));
   return token;
 }
 
@@ -86,7 +86,7 @@ export function Welcome({ onSignedIn }: { onSignedIn: (user: SessionUser) => Pro
           <p className="error" role="alert">
             {error}
           </p>
-          <a href="/" className="button button--secondary button--wide">
+          <a href={appPath("/")} className="button button--secondary button--wide">
             Go to the sign-in page
           </a>
         </>

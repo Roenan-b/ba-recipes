@@ -4,7 +4,7 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist", "coverage", ".wrangler", "node_modules", "worker-configuration.d.ts"] },
+  { ignores: ["dist", "dist-demo", "coverage", ".wrangler", "node_modules", "worker-configuration.d.ts"] },
   js.configs.recommended,
   ...tseslint.configs.strict,
   {

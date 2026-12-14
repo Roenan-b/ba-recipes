@@ -1,0 +1,35 @@
+/* Demo build only. */
+.demo-banner {
+  background: #1f2a44;
+  color: #fff;
+  font-size: 0.9rem;
+  line-height: 1.35;
+  padding: 0.6rem 1rem;
+  padding-top: max(0.6rem, env(safe-area-inset-top));
+}
+.demo-banner p {
+  margin: 0 0 0.4rem;
+}
+.demo-banner code {
+  background: rgba(255, 255, 255, 0.15);
+  border-radius: 4px;
+  padding: 0 0.3rem;
+  white-space: nowrap;
+}
+.demo-banner__actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.demo-banner button {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  border-radius: 6px;
+  color: #fff;
+  font: inherit;
+  min-height: 36px;
+  padding: 0.2rem 0.75rem;
+}
+.demo-banner button:disabled {
+  opacity: 0.6;
+}

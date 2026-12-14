@@ -8,7 +8,7 @@ Run everything with `npm run check`.
 
 | Suite | Command | What it covers |
 | --- | --- | --- |
-| Unit | `npm run test:unit` | Accent folding, row position math, input limits, export-to-SQL, the save queue (merging edits, offline overlay, keeping each person's unsent changes apart), editor row operations, printable copy escaping, session cookie signing, the PDF book (page size, contents page numbers, continuation pages, even page count) |
+| Unit | `npm run test:unit` | The GitHub Pages demo's in-page backend, accent folding, row position math, input limits, export-to-SQL, the save queue (merging edits, offline overlay, keeping each person's unsent changes apart), editor row operations, printable copy escaping, session cookie signing, the PDF book (page size, contents page numbers, continuation pages, even page count) |
 | Integration | `npm run test:integration` | Every `/api/*` route, run in the Workers runtime against a local D1 with the real migrations, including sign-in links, the People routes and isolation between people |
 | Types | `npm run typecheck` | TypeScript strict mode across the app, Worker, tests and scripts |
 | Lint | `npm run lint` | ESLint with the TypeScript strict rules and React hooks rules |
@@ -47,9 +47,13 @@ Run everything with `npm run check`.
 
 The integration tests were also checked against deliberately broken code (the session check and the origin check removed in turn) to confirm they fail when the protection is missing.
 
+## GitHub Pages demo (added December 14, 2026)
+
+`npm run test:unit` includes `test/unit/app/demo.test.ts`, which runs the demo's in-page backend in Node: the real Worker and migrations on sql.js, with responses that drop `Set-Cookie` the way browsers do. It checks owner sign-in with the demo passphrase, a recipe going through all three steps, delete and restore, Madison's one-time link (works once), Madison not seeing the owner's recipes or the People route, sign-out, that non-API requests go to the network, and that the database is saved in the browser's storage. 7 tests, all passed on December 14, 2026. The demo has not yet been opened in a phone browser.
+
 ## Results (December 14, 2026)
 
-- Unit tests: 50 passed.
+- Unit tests: 50 passed (57 with the demo tests added later the same day).
 - Integration tests: 99 passed.
 - Typecheck and lint: no errors.
 - Production build: succeeds. The bundle has no `eval` or string-to-code calls, so it runs under the existing Content-Security-Policy.
