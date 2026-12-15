@@ -744,3 +744,35 @@ input[aria-invalid="true"] {
   height: 24px;
   accent-color: var(--accent);
 }
+
+/* About page */
+.about__signature {
+  font-style: italic;
+  color: var(--ink-soft);
+}
+
+.about__place h3 {
+  margin: 1.5rem 0 0.5rem;
+}
+
+.about__photo {
+  margin: 0 0 1rem;
+}
+
+.about__photo img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+
+.about__photo figcaption {
+  margin-top: 0.35rem;
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+}
+
+.about__credit {
+  display: block;
+  font-size: 0.8rem;
+}

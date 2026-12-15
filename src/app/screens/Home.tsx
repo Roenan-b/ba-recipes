@@ -169,6 +169,9 @@ export function Home({ user, onSignOut }: { user: SessionUser; onSignOut: () => 
         <Link to={{ name: "backup" }} className="footer-link">
           Save a copy of all recipes
         </Link>
+        <Link to={{ name: "about" }} className="footer-link">
+          About Ba's Recipes
+        </Link>
         <button type="button" className="footer-link footer-link--button" onClick={onSignOut}>
           Sign out
         </button>

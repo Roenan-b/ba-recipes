@@ -77,6 +77,12 @@ npm run check              # all of the above
 
 See [TESTING.md](TESTING.md) for how each acceptance test in the requirements is covered and which ones still need a phone.
 
+## About page
+
+**About Ba's Recipes** (at `/about`, linked from the sign-in screen and the bottom of the recipe list) says who the app is for. Anyone can open it, signed in or not. Its text is in `src/app/screens/About.tsx`.
+
+Photos go under Da Nang, Hoi An and Hanoi. To add one, put the picture in `src/app/about/photos/` (a JPEG about 1200 pixels wide and under 300 KB loads quickly on a phone) and list it in `src/app/about/photos.ts` with the place and a short description. A place with no photos is not shown. The repository is public, so a photo that isn't your own needs a license that allows reuse, and its photographer and license go in `credit`.
+
 ## Try it on a phone: the GitHub Pages demo
 
 The demo is a copy of the app that needs no Cloudflare account. It runs the real Worker code inside the page, on a SQLite database kept in the phone's browser (sql.js), so sign-in, the three-step entry, autosave, People, sign-in links and the PDF book all behave as in the real app. It is for trying things out, not for keeping recipes:

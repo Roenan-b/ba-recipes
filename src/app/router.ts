@@ -16,6 +16,7 @@ export type Route =
   | { name: "people" }
   | { name: "device" }
   | { name: "welcome" }
+  | { name: "about" }
   | { name: "notFound" };
 
 const ID = "([0-9a-fA-F-]{36})";
@@ -47,6 +48,7 @@ export function parseRoute(pathname: string): Route {
   if (pathname === "/people") return { name: "people" };
   if (pathname === "/another-device") return { name: "device" };
   if (pathname === "/welcome") return { name: "welcome" };
+  if (pathname === "/about") return { name: "about" };
   const edit = pathname.match(new RegExp(`^/recipes/${ID}/edit/([123])$`));
   if (edit) return { name: "edit", id: (edit[1] as string).toLowerCase(), step: Number(edit[2]) as 1 | 2 | 3 };
   const view = pathname.match(new RegExp(`^/recipes/${ID}$`));
@@ -78,6 +80,8 @@ export function pathFor(route: Route): string {
       return "/another-device";
     case "welcome":
       return "/welcome";
+    case "about":
+      return "/about";
     case "notFound":
       return "/";
   }

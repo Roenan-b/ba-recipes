@@ -7,6 +7,7 @@ import { Link } from "./components/Link";
 import { ToastHost } from "./components/Toast";
 import { navigate, useRoute } from "./router";
 import { saveQueue } from "./saveQueue";
+import { About } from "./screens/About";
 import { AnotherDevice } from "./screens/AnotherDevice";
 import { Backup } from "./screens/Backup";
 import { Book } from "./screens/Book";
@@ -142,6 +143,16 @@ export function App() {
     return (
       <>
         <Welcome onSignedIn={signedIn} />
+        <ToastHost />
+      </>
+    );
+  }
+
+  // The About page reads the same whether or not anyone is signed in.
+  if (route.name === "about") {
+    return (
+      <>
+        <About />
         <ToastHost />
       </>
     );

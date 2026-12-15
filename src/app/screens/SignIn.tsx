@@ -2,6 +2,7 @@ import { type FormEvent, useState } from "react";
 import { APP_TITLE, DEDICATION } from "../../shared/config";
 import type { SessionUser } from "../../shared/types";
 import { ApiError, request } from "../api";
+import { Link } from "../components/Link";
 import { useTitle } from "../hooks";
 import { saveQueue } from "../saveQueue";
 
@@ -78,6 +79,9 @@ export function SignIn({ onSignedIn }: { onSignedIn: (user: SessionUser) => void
         </button>
       </form>
       <p className="hint">The passphrase is only for the owner of the book. You only need to sign in once on each phone or computer.</p>
+      <Link to={{ name: "about" }} className="footer-link">
+        About Ba's Recipes
+      </Link>
     </main>
   );
 }
