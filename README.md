@@ -81,7 +81,7 @@ See [TESTING.md](TESTING.md) for how each acceptance test in the requirements is
 
 **About Ba's Recipes** (at `/about`, linked from the sign-in screen and the bottom of the recipe list) says who the app is for. Anyone can open it, signed in or not. Its text is in `src/app/screens/About.tsx`.
 
-Photos go under Da Nang, Hoi An and Hanoi. To add one, put the picture in `src/app/about/photos/` (a JPEG about 1200 pixels wide and under 300 KB loads quickly on a phone) and list it in `src/app/about/photos.ts` with the place and a short description. A place with no photos is not shown. The repository is public, so a photo that isn't your own needs a license that allows reuse, and its photographer and license go in `credit`.
+Photos are grouped under Da Nang, Hoi An, Ha Long Bay (near Hanoi) and Tết, in the order set by `GROUPS` in `src/app/about/photos.ts`. To add one, put the picture in `src/app/about/photos/` (a JPEG about 1200 pixels wide and under 300 KB loads quickly on a phone) and list it in `photos.ts` with its group, a short description and its pixel size. A group with no photos is not shown. The repository is public, so remove location and camera data from a photo before adding it (the photos here were re-encoded with none), and a photo that isn't your own needs a license that allows reuse, with its photographer and license in `credit`.
 
 ## Try it on a phone: the GitHub Pages demo
 

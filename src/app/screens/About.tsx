@@ -1,12 +1,12 @@
-import { PHOTOS, PLACES } from "../about/photos";
+import { GROUPS, PHOTOS } from "../about/photos";
 import { Link } from "../components/Link";
 import { useTitle } from "../hooks";
 
 /** Why the app exists. Open to everyone, signed in or not. */
 export function About() {
   useTitle("About");
-  const places = PLACES.map((place) => ({ place, photos: PHOTOS.filter((p) => p.place === place) })).filter(
-    (group) => group.photos.length > 0,
+  const groups = GROUPS.map((group) => ({ group, photos: PHOTOS.filter((p) => p.group === group) })).filter(
+    (g) => g.photos.length > 0,
   );
 
   return (
@@ -22,15 +22,22 @@ export function About() {
       </p>
       <p className="about__signature">Roe</p>
 
-      {places.length > 0 && (
-        <section aria-labelledby="about-places">
-          <h2 id="about-places">{PLACES.join(", ").replace(/, ([^,]*)$/, " and $1")}</h2>
-          {places.map(({ place, photos }) => (
-            <section key={place} className="about__place">
-              <h3>{place}</h3>
+      {groups.length > 0 && (
+        <section aria-labelledby="about-photos">
+          <h2 id="about-photos">Photos from Vietnam</h2>
+          {groups.map(({ group, photos }) => (
+            <section key={group} className="about__place">
+              <h3>{group}</h3>
               {photos.map((photo) => (
                 <figure key={photo.src} className="about__photo">
-                  <img src={photo.src} alt={photo.alt} loading="lazy" decoding="async" />
+                  <img
+                    src={photo.src}
+                    alt={photo.alt}
+                    width={photo.width}
+                    height={photo.height}
+                    loading="lazy"
+                    decoding="async"
+                  />
                   {(photo.caption || photo.credit) && (
                     <figcaption>
                       {photo.caption}
