@@ -776,3 +776,7 @@ input[aria-invalid="true"] {
   display: block;
   font-size: 0.8rem;
 }
+
+.about__credit a {
+  color: inherit;
+}

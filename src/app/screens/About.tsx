@@ -1,4 +1,4 @@
-import { GROUPS, PHOTOS } from "../about/photos";
+import { GROUPS, PHOTOS, type PhotoCredit } from "../about/photos";
 import { Link } from "../components/Link";
 import { useTitle } from "../hooks";
 
@@ -41,7 +41,7 @@ export function About() {
                   {(photo.caption || photo.credit) && (
                     <figcaption>
                       {photo.caption}
-                      {photo.credit && <span className="about__credit">{photo.credit}</span>}
+                      {photo.credit && <Credit credit={photo.credit} />}
                     </figcaption>
                   )}
                 </figure>
@@ -51,5 +51,26 @@ export function About() {
         </section>
       )}
     </main>
+  );
+}
+
+/** Author, license and source for a photo that is not Roe's own. */
+function Credit({ credit }: { credit: PhotoCredit }) {
+  return (
+    <span className="about__credit">
+      Photo by{" "}
+      <a href={credit.sourceUrl} target="_blank" rel="noopener noreferrer">
+        {credit.author}
+      </a>
+      ,{" "}
+      {credit.licenseUrl ? (
+        <a href={credit.licenseUrl} target="_blank" rel="noopener noreferrer">
+          {credit.license}
+        </a>
+      ) : (
+        credit.license
+      )}
+      , via {credit.sourceName}.{credit.changes ? ` ${credit.changes}` : ""}
+    </span>
   );
 }
