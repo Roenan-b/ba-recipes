@@ -9,7 +9,7 @@
 export const APP_TITLE = "Ba's Recipes";
 
 /** Dedication line on the home screen (UX-11). */
-export const DEDICATION = "For the dishes Ba taught us, so they are never lost.";
+export const DEDICATION = "For the dishes Ba taught you, so they are never lost.";
 
 /** One-line welcome shown while the recipe book is still empty (UX-9). */
 export const WELCOME_LINE = "Ba's recipes, kept safe. Tap Add a recipe to start.";
