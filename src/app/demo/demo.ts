@@ -1,7 +1,7 @@
 import initSqlJs from "sql.js";
 import wasmUrl from "sql.js/dist/sql-wasm.wasm?url";
 import { handleApi } from "virtual:demo-worker";
-import { idbClearPrefix, idbGet, idbSet } from "../idb";
+import { idbClearPrefix, idbGet } from "../idb";
 import { appPath } from "../router";
 import { DemoD1 } from "./d1";
 
@@ -16,8 +16,13 @@ import { DemoD1 } from "./d1";
 export const DEMO_PASSPHRASE = "try the demo now";
 export const DEMO_PERSON = "Madison";
 
-const DB_KEY = "demo:database";
+/** Where earlier versions of the demo kept the database (IndexedDB). Read once, to carry it over. */
+const LEGACY_DB_KEY = "demo:database";
+/** Where the demo keeps its database now (localStorage, as base64). */
+const DB_KEY = "demo:database:v2";
 const COOKIE_KEY = "demo:session-cookie";
+/** Set once the IndexedDB copy has been looked at, so it is carried over at most once. */
+const LEGACY_DONE_KEY = "demo:legacy-checked";
 
 const NativeResponse = globalThis.Response;
 
@@ -73,6 +78,14 @@ class CookieJar {
   }
 }
 
+function safeSet(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Storage blocked.
+  }
+}
+
 function safeGet(key: string): string | null {
   try {
     return localStorage.getItem(key);
@@ -84,10 +97,59 @@ function safeGet(key: string): string | null {
 let env: { DB: DemoD1; ASSETS: null; PASSPHRASE: string } | null = null;
 
 /**
- * Writes any unsaved change to this browser's storage and waits until it is
- * stored. Set once the database is ready.
+ * Writes any unsaved change to this browser's storage at once. Set once the
+ * database is ready.
  */
-let flushSave: () => Promise<void> = async () => undefined;
+let flushSave: () => void = () => undefined;
+
+function toBase64(bytes: Uint8Array): string {
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(text);
+}
+
+function fromBase64(text: string): Uint8Array | null {
+  try {
+    const raw = atob(text);
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The database is kept in localStorage, not IndexedDB: localStorage writes
+ * finish before the next line runs, so nothing is lost when the page
+ * reloads straight after a change. Safari can drop or never finish an
+ * IndexedDB write started just before a reload, and that lost Madison's
+ * sign-in link. A demo database is small (well under 1 MB).
+ */
+function saveDatabase(bytes: Uint8Array): void {
+  try {
+    localStorage.setItem(DB_KEY, toBase64(bytes));
+  } catch {
+    // Storage full or blocked: the demo keeps working until the page closes.
+  }
+}
+
+async function loadDatabase(): Promise<Uint8Array | undefined> {
+  const stored = safeGet(DB_KEY);
+  if (stored) {
+    const bytes = fromBase64(stored);
+    if (bytes) return bytes;
+  }
+  if (safeGet(LEGACY_DONE_KEY)) return undefined;
+  safeSet(LEGACY_DONE_KEY, "1");
+  // A demo database from an earlier version, carried over once.
+  // idbGet gives up after a few seconds if Safari never answers.
+  const legacy = await idbGet<Uint8Array>(LEGACY_DB_KEY);
+  void idbClearPrefix("demo:");
+  return legacy ?? undefined;
+}
 const deviceJar = new CookieJar(COOKIE_KEY);
 
 /** Hands one request to the Worker, as Cloudflare would. */
@@ -173,8 +235,16 @@ async function addSamples(): Promise<void> {
   await addRecipe(madison, "Sample: Chè ba màu", [["1 cup", "mung beans"]], [], false);
 }
 
-/** Makes a fresh sign-in link for Madison and opens it, as if she tapped it. */
+/**
+ * Signs this browser in as Madison, as if she had opened the link Roe sent
+ * her, and reloads the app on her recipe list. The link is used here in the
+ * page rather than by opening /welcome, so a stored sign-in from an earlier
+ * visit or an earlier version can never leave her on an "expired link" page.
+ */
 export async function openAsMadison(): Promise<void> {
+  if (!env) throw new Error("The demo database is not ready.");
+  // Failed tries from earlier visits must not lock the demo's own button out.
+  env.DB.sqlite.run("DELETE FROM login_attempts");
   const owner = new CookieJar(null);
   await api(owner, "POST", "/api/session", { passphrase: DEMO_PASSPHRASE });
   const { people } = await api<{ people: { id: number; name: string; is_owner: boolean }[] }>(
@@ -187,11 +257,9 @@ export async function openAsMadison(): Promise<void> {
     existing?.id ??
     (await api<{ person: { id: number } }>(owner, "POST", "/api/people", { name: DEMO_PERSON })).person.id;
   const link = await api<{ token: string }>(owner, "POST", "/api/sign-in-links", { person_id: personId });
-  // Opening the link loads the page again, from storage. Save first: the
-  // usual save waits 300 ms, and a write started while the page is leaving
-  // can be dropped (Safari on iPhone does), which loses the new link.
-  await flushSave();
-  window.location.assign(`${appPath("/welcome")}#${link.token}`);
+  await api(deviceJar, "POST", "/api/session/link", { token: link.token });
+  flushSave();
+  window.location.assign(appPath("/"));
 }
 
 let resetting = false;
@@ -204,6 +272,8 @@ export async function startOver(): Promise<void> {
   } catch {
     // Storage blocked; nothing to clear.
   }
+  // Nothing old to carry over after a fresh start.
+  safeSet(LEGACY_DONE_KEY, "1");
   await idbClearPrefix("");
   window.location.assign(appPath("/"));
 }
@@ -211,11 +281,19 @@ export async function startOver(): Promise<void> {
 /** Loads the database (or makes a new one) and starts answering /api requests. */
 export async function installDemo(): Promise<void> {
   const SQL = await initSqlJs({ locateFile: () => wasmUrl });
-  const saved = await idbGet<Uint8Array>(DB_KEY);
-  const sqlite = new SQL.Database(saved ?? undefined);
+  const saved = await loadDatabase();
+  let sqlite: InstanceType<typeof SQL.Database>;
+  try {
+    sqlite = new SQL.Database(saved);
+    if (saved) sqlite.exec("SELECT 1 FROM users LIMIT 1");
+  } catch {
+    // Unreadable or from a much older version: start the demo again.
+    sqlite = new SQL.Database();
+  }
+  const fresh = !saved || sqlite.exec("SELECT name FROM sqlite_master WHERE name = 'users'").length === 0;
   // D1 enforces foreign keys; SQLite needs asking (again after each export).
   sqlite.run("PRAGMA foreign_keys = ON");
-  if (!saved) {
+  if (fresh) {
     const migrations = import.meta.glob<string>("../../../migrations/*.sql", {
       query: "?raw",
       import: "default",
@@ -226,29 +304,26 @@ export async function installDemo(): Promise<void> {
 
   const db = new DemoD1(sqlite);
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let pending: Promise<void> = Promise.resolve();
-  const save = (): Promise<void> => {
+  const save = (): void => {
     clearTimeout(timer);
     timer = undefined;
-    if (resetting) return pending;
+    if (resetting) return;
     const bytes = sqlite.export();
     sqlite.run("PRAGMA foreign_keys = ON");
-    pending = idbSet(DB_KEY, bytes);
-    return pending;
+    saveDatabase(bytes);
   };
   db.onChange = () => {
     clearTimeout(timer);
-    timer = setTimeout(() => void save(), 300);
+    timer = setTimeout(save, 300);
   };
-  flushSave = () => (timer !== undefined ? save() : pending);
-  const saveNow = (): void => {
-    if (timer !== undefined) void save();
+  flushSave = () => {
+    if (timer !== undefined) save();
   };
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") saveNow();
+    if (document.visibilityState === "hidden") flushSave();
   });
   // Safari does not always send visibilitychange when the page is left.
-  window.addEventListener("pagehide", saveNow);
+  window.addEventListener("pagehide", () => flushSave());
 
   env = { DB: db, ASSETS: null, PASSPHRASE: DEMO_PASSPHRASE };
   globalThis.Response = WorkerResponse;
@@ -261,8 +336,8 @@ export async function installDemo(): Promise<void> {
     return callWorker(incoming, deviceJar);
   };
 
-  if (!saved) {
+  if (fresh) {
     await addSamples();
-    await save();
+    save();
   }
 }

@@ -43,6 +43,15 @@ afterAll(() => {
   globalThis.Response = saved.Response;
 });
 
+/** Loads the demo again from what it saved, as a page reload would. */
+async function reload() {
+  vi.resetModules();
+  globalThis.fetch = network;
+  globalThis.Response = BrowserLikeResponse;
+  const { installDemo } = await import("../../../src/app/demo/demo");
+  await installDemo();
+}
+
 async function call(method: string, path: string, body?: unknown) {
   const res = await fetch(path.startsWith("/") ? `${ORIGIN}${path}` : path, {
     method,
@@ -87,39 +96,34 @@ describe("GitHub Pages demo (Worker running in the page)", () => {
     expect((await call("POST", `/api/recipes/${id}/restore`)).status).toBe(200);
   });
 
-  it("saves Madison's new link before leaving the page, so it still works after the reload", async () => {
-    const { openAsMadison } = await import("../../../src/app/demo/demo");
-    const { idbGet } = await import("../../../src/app/idb");
-    const SQL = await (await import("sql.js")).default();
-    const links = async () => {
-      const bytes = await idbGet<Uint8Array>("demo:database");
-      const copy = new SQL.Database(bytes);
-      return Number(copy.exec("SELECT COUNT(*) FROM sign_in_links")[0]?.values[0]?.[0] ?? 0);
-    };
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    const before = await links();
-    await openAsMadison();
-    // The page navigates as soon as openAsMadison resolves: the saved copy
-    // must already hold the link, or the reloaded page cannot find it.
-    expect(await links()).toBe(before + 1);
-    opened.pop();
-  });
-
-  it("opens Madison's own book from a one-time link, separate from the owner's", async () => {
+  it("Open as Madison signs this browser in as Madison and saves it before the reload", async () => {
     const { openAsMadison } = await import("../../../src/app/demo/demo");
     await openAsMadison();
-    const url = opened.pop() ?? "";
-    expect(url).toMatch(/^\/welcome#[A-Za-z0-9_-]+$/);
-    const token = url.split("#")[1];
-    const signIn = await call("POST", "/api/session/link", { token });
-    expect(signIn.body?.user).toMatchObject({ name: "Madison", is_owner: false });
-    expect((await call("POST", "/api/session/link", { token })).status).not.toBe(200);
+    expect(opened.pop()).toBe("/");
+    // Saved at once, not on the usual 300 ms delay.
+    expect(storage.get("demo:database:v2")?.length).toBeGreaterThan(1000);
+    await reload();
+    const session = await call("GET", "/api/session");
+    expect(session.body?.user).toMatchObject({ name: "Madison", is_owner: false });
     const list = JSON.stringify((await call("GET", "/api/recipes")).body);
     expect(list).toContain("Chè ba màu");
     expect(list).not.toContain("Phở bò");
     expect((await call("GET", "/api/people")).status).toBe(403);
     const book = await call("GET", "/api/export");
     expect(JSON.stringify(book.body)).not.toContain("Bánh xèo");
+  });
+
+  it("Open as Madison still works with a stale sign-in and earlier failed tries stored", async () => {
+    const { openAsMadison } = await import("../../../src/app/demo/demo");
+    storage.set(
+      "demo:session-cookie",
+      JSON.stringify({ pair: "__Host-session=stale.from.an.older.version", expires: Date.now() + 86_400_000 }),
+    );
+    for (let i = 0; i < 12; i++) await call("POST", "/api/session/link", { token: `not-a-real-link-${i}` });
+    await openAsMadison();
+    expect(opened.pop()).toBe("/");
+    await reload();
+    expect((await call("GET", "/api/session")).body?.user).toMatchObject({ name: "Madison" });
   });
 
   it("signs out", async () => {
@@ -137,12 +141,25 @@ describe("GitHub Pages demo (Worker running in the page)", () => {
 
   it("keeps the demo's recipes in this browser's storage for the next visit", async () => {
     await new Promise((resolve) => setTimeout(resolve, 400));
-    const { idbGet } = await import("../../../src/app/idb");
-    const bytes = await idbGet<Uint8Array>("demo:database");
-    expect(bytes?.byteLength).toBeGreaterThan(0);
+    const bytes = Uint8Array.from(atob(storage.get("demo:database:v2") ?? ""), (c) => c.charCodeAt(0));
+    expect(bytes.byteLength).toBeGreaterThan(0);
     const SQL = await (await import("sql.js")).default();
     const copy = new SQL.Database(bytes);
     const names = copy.exec("SELECT name FROM recipes ORDER BY name")[0]?.values.flat();
     expect(names).toEqual(["Bánh xèo", "Sample: Chè ba màu", "Sample: Phở bò"]);
+  });
+
+  it("Start over deletes everything and the next load starts fresh with the samples", async () => {
+    const { startOver } = await import("../../../src/app/demo/demo");
+    await startOver();
+    expect(opened.pop()).toBe("/");
+    expect(storage.has("demo:database:v2")).toBe(false);
+    await reload();
+    expect((await call("GET", "/api/session")).status).toBe(401);
+    const { DEMO_PASSPHRASE } = await import("../../../src/app/demo/demo");
+    expect((await call("POST", "/api/session", { passphrase: DEMO_PASSPHRASE })).status).toBe(200);
+    const list = JSON.stringify((await call("GET", "/api/recipes")).body);
+    expect(list).toContain("Sample: Phở bò");
+    expect(list).not.toContain("Bánh xèo");
   });
 });
