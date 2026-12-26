@@ -82,6 +82,12 @@ function safeGet(key: string): string | null {
 }
 
 let env: { DB: DemoD1; ASSETS: null; PASSPHRASE: string } | null = null;
+
+/**
+ * Writes any unsaved change to this browser's storage and waits until it is
+ * stored. Set once the database is ready.
+ */
+let flushSave: () => Promise<void> = async () => undefined;
 const deviceJar = new CookieJar(COOKIE_KEY);
 
 /** Hands one request to the Worker, as Cloudflare would. */
@@ -181,6 +187,10 @@ export async function openAsMadison(): Promise<void> {
     existing?.id ??
     (await api<{ person: { id: number } }>(owner, "POST", "/api/people", { name: DEMO_PERSON })).person.id;
   const link = await api<{ token: string }>(owner, "POST", "/api/sign-in-links", { person_id: personId });
+  // Opening the link loads the page again, from storage. Save first: the
+  // usual save waits 300 ms, and a write started while the page is leaving
+  // can be dropped (Safari on iPhone does), which loses the new link.
+  await flushSave();
   window.location.assign(`${appPath("/welcome")}#${link.token}`);
 }
 
@@ -216,21 +226,29 @@ export async function installDemo(): Promise<void> {
 
   const db = new DemoD1(sqlite);
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const save = (): void => {
+  let pending: Promise<void> = Promise.resolve();
+  const save = (): Promise<void> => {
     clearTimeout(timer);
     timer = undefined;
-    if (resetting) return;
+    if (resetting) return pending;
     const bytes = sqlite.export();
     sqlite.run("PRAGMA foreign_keys = ON");
-    void idbSet(DB_KEY, bytes);
+    pending = idbSet(DB_KEY, bytes);
+    return pending;
   };
   db.onChange = () => {
     clearTimeout(timer);
-    timer = setTimeout(save, 300);
+    timer = setTimeout(() => void save(), 300);
+  };
+  flushSave = () => (timer !== undefined ? save() : pending);
+  const saveNow = (): void => {
+    if (timer !== undefined) void save();
   };
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden" && timer !== undefined) save();
+    if (document.visibilityState === "hidden") saveNow();
   });
+  // Safari does not always send visibilitychange when the page is left.
+  window.addEventListener("pagehide", saveNow);
 
   env = { DB: db, ASSETS: null, PASSPHRASE: DEMO_PASSPHRASE };
   globalThis.Response = WorkerResponse;
@@ -245,6 +263,6 @@ export async function installDemo(): Promise<void> {
 
   if (!saved) {
     await addSamples();
-    save();
+    await save();
   }
 }

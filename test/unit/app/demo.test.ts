@@ -87,6 +87,24 @@ describe("GitHub Pages demo (Worker running in the page)", () => {
     expect((await call("POST", `/api/recipes/${id}/restore`)).status).toBe(200);
   });
 
+  it("saves Madison's new link before leaving the page, so it still works after the reload", async () => {
+    const { openAsMadison } = await import("../../../src/app/demo/demo");
+    const { idbGet } = await import("../../../src/app/idb");
+    const SQL = await (await import("sql.js")).default();
+    const links = async () => {
+      const bytes = await idbGet<Uint8Array>("demo:database");
+      const copy = new SQL.Database(bytes);
+      return Number(copy.exec("SELECT COUNT(*) FROM sign_in_links")[0]?.values[0]?.[0] ?? 0);
+    };
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const before = await links();
+    await openAsMadison();
+    // The page navigates as soon as openAsMadison resolves: the saved copy
+    // must already hold the link, or the reloaded page cannot find it.
+    expect(await links()).toBe(before + 1);
+    opened.pop();
+  });
+
   it("opens Madison's own book from a one-time link, separate from the owner's", async () => {
     const { openAsMadison } = await import("../../../src/app/demo/demo");
     await openAsMadison();
